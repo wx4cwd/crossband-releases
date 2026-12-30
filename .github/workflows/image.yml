@@ -1,0 +1,65 @@
+# Builds the Crossband container image for each release and publishes it to GitHub's
+# registry as ghcr.io/wx4cwd/crossband, for amd64 (NAS, PC) and arm64 (Raspberry Pi 4/5).
+# The source is the release's own crossband-<version>-install.tar.gz, so the image is
+# exactly what a fresh install would build. Tags: the version, runtime-<N> (the container
+# runtime that version needs), and latest (only for the newest release).
+name: Image
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build, like v0.2.3
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: image-${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Get the release's source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          set -eu
+          V="${TAG#v}"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "crossband-$V-install.tar.gz"
+          tar xzf "crossband-$V-install.tar.gz"
+          N=$(sed -n 's|.*echo \([0-9][0-9]*\) > /opt/crossband/RUNTIME.*|\1|p' crossband/Dockerfile)
+          [ -n "$N" ] || { echo "No runtime number in the Dockerfile"; exit 1; }
+          IMG="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/crossband"
+          TAGS="$IMG:$V,$IMG:runtime-$N"
+          LATEST=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          [ "$LATEST" = "$TAG" ] && TAGS="$TAGS,$IMG:latest"
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+          echo "TAGS=$TAGS" >> "$GITHUB_ENV"
+          echo "Building $TAGS"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: crossband
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ env.TAGS }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.title=Crossband
+            org.opencontainers.image.description=Virtual UniFi Protect speakers and sirens for the PA gear you already have
+            org.opencontainers.image.licenses=AGPL-3.0-or-later
