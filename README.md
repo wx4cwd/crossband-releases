@@ -34,6 +34,10 @@ sh setup.sh
 sudo docker compose up -d --build
 ```
 
+There's also a ready-made image, `ghcr.io/wx4cwd/crossband` (amd64 and arm64, tagged by
+version and `latest`). From 0.2.4 the install uses it: `sudo docker compose up -d` pulls
+it, and `--build` builds from source instead.
+
 Open `https://<that IP>`, accept the certificate warning, and set a password. Add devices
 and zones on the page, then adopt them in Protect under **Devices**.
 
